@@ -126,12 +126,13 @@ def test_failures_are_logged():
 
 @pytest.fixture
 def rebal_env(monkeypatch, tmp_path):
-    """Deterministic environment for check_hedge_rebalance: SOL & ETH & USDT
-    have LP exposure and no hedge; prices dict only has SOL and USDT."""
+    """Deterministic environment for check_hedge_rebalance: SOL, ETH & USDC
+    have LP exposure and no hedge; prices dict only has SOL and USDC (genuine
+    $1.0 quote for USDC)."""
     monkeypatch.setattr(hr, "SYMBOL_MAP", {})
     monkeypatch.setattr(hr, "HEDGABLE_TOKENS", {"SOL": {"solana": []},
                                                "ETH": {"ethereum": []},
-                                               "USDT": {"ethereum": []}})
+                                               "USDC": {"ethereum": []}})
     monkeypatch.setattr(
         hr, "get_config",
         lambda: {"hedge_rebalancer": {"triggers": {"positive": 0.2, "negative": -0.2,
@@ -140,17 +141,17 @@ def rebal_env(monkeypatch, tmp_path):
                                                    "smoothing_lookback_h": 24}}},
     )
     monkeypatch.setattr(hr, "calculate_hedge_quantities",
-                        lambda: {"SOL": 0.0, "ETH": 0.0, "USDT": 0.0})
+                        lambda: {"SOL": 0.0, "ETH": 0.0, "USDC": 0.0})
     monkeypatch.setattr(hr, "calculate_lp_quantities",
-                        lambda: {"SOL": 5.0, "ETH": 2.0, "USDT": 250.0})
+                        lambda: {"SOL": 5.0, "ETH": 2.0, "USDC": 250.0})
     monkeypatch.setattr(hr, "compute_ma", lambda q, lb, persist=True: dict(q))
     monkeypatch.setattr(hr, "load_auto_hedge_tokens",
-                        lambda: {"SOL": True, "ETH": True, "USDT": True})
+                        lambda: {"SOL": True, "ETH": True, "USDC": True})
     async def fake_get_prices(symbols):
-        return {"SOL": 150.0, "USDT": 1.0}
+        return {"SOL": 150.0, "USDC": 1.0}
 
     monkeypatch.setattr(hr, "get_token_prices_usd", fake_get_prices)
-    monkeypatch.setattr(hr, "last_smoothing_dict", {"SOL": 5.0, "ETH": 2.0, "USDT": 250.0})
+    monkeypatch.setattr(hr, "last_smoothing_dict", {"SOL": 5.0, "ETH": 2.0, "USDC": 250.0})
     tg = []
     monkeypatch.setattr(hr.TGMessenger, "send", staticmethod(
         lambda message, chat: tg.append((message, chat))))
@@ -179,15 +180,15 @@ def test_consumer_uses_real_price_for_good_symbols(rebal_env):
     assert results["SOL"]["Trigger Auto Order"] is True
     assert results["SOL"]["Rebalance Value"] == pytest.approx(5.0)
     # Genuine $1 quote is processed normally.
-    assert results["USDT"]["Trigger Auto Order"] is True
-    assert results["USDT"]["Rebalance Value"] == pytest.approx(250.0)
+    assert results["USDC"]["Trigger Auto Order"] is True
+    assert results["USDC"]["Rebalance Value"] == pytest.approx(250.0)
 
 
 def test_consumer_defends_against_bogus_price_in_dict(rebal_env, monkeypatch):
     """Consumer-level validation: even if a price dict smuggles in a bad value
     (None/nonfinite/nonpositive), the symbol is skipped, never sized."""
     async def bogus_get_prices(symbols):
-        return {"SOL": 150.0, "USDT": 1.0, "ETH": None}
+        return {"SOL": 150.0, "USDC": 1.0, "ETH": None}
 
     monkeypatch.setattr(hr, "get_token_prices_usd", bogus_get_prices)
     results = {row["Token"]: row for row in hr.check_hedge_rebalance()}

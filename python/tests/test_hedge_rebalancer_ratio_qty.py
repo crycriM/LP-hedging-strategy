@@ -32,9 +32,9 @@ def ratio_env(monkeypatch, tmp_path):
     """Single auto-hedged token AAA at price $1.00 so usd_difference equals the
     absolute effective difference. setup() patches a controlled smoothed dict
     (independent of raw) and returns (telegram_calls, rows) per run."""
-    calls = []
 
     def setup(raw_lp, smoothed_lp, hedge_qty, use_smoothed, triggers=None):
+        calls = []
         monkeypatch.setattr(hr, "SYMBOL_MAP", {})
         monkeypatch.setattr(hr, "HEDGABLE_TOKENS", {"AAA": {"ethereum": []}})
         monkeypatch.setattr(hr, "get_config", lambda: _config(use_smoothed, triggers))

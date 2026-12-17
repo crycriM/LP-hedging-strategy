@@ -289,6 +289,28 @@ async def get_token_prices_usd(symbols):
         await bh.close_exchange_async()
     return prices
 
+def resolve_min_usd_trigger(triggers):
+    """Resolve the minimum-USD threshold for auto-hedge order sizing.
+
+    Prefers ``triggers.min_usd``; falls back to the legacy
+    ``triggers.min_usd_trigger`` key when ``min_usd`` is absent; applies the
+    existing 200.0 default when neither key is present. An explicit zero is
+    honored. Invalid thresholds (boolean, non-numeric, nonfinite or negative)
+    fail closed: returns None so the caller generates no orders this run.
+    """
+    for key in ('min_usd', 'min_usd_trigger'):
+        if key in triggers:
+            value = triggers[key]
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                logger.error(f"Invalid triggers.{key}={value!r} (boolean or non-numeric); failing closed")
+                return None
+            value = float(value)
+            if not math.isfinite(value) or value < 0:
+                logger.error(f"Invalid triggers.{key}={value!r} (negative or nonfinite); failing closed")
+                return None
+            return value
+    return 200.0
+
 def check_hedge_rebalance():
     """Compare LP quantities with absolute hedge quantities using net/gross ratio and output results."""
     # Load triggers from centralized config
@@ -297,7 +319,13 @@ def check_hedge_rebalance():
     triggers = config_hr.get('triggers', {})
     positive_trigger = triggers.get('positive', 0.2)
     negative_trigger = triggers.get('negative', -0.2)
-    min_usd_trigger = triggers.get('min_usd_trigger', 200.0)
+    min_usd_trigger = resolve_min_usd_trigger(triggers)
+    if min_usd_trigger is None:
+        logger.error("Fail-closed: invalid min_usd/min_usd_trigger threshold; "
+                     "no auto-hedge orders will be generated this run")
+        # No USD difference can be smaller than infinity, so the untouched
+        # comparisons below generate no orders.
+        min_usd_trigger = math.inf
     smoother = config_hr.get('smoother', {})
     use_smoothed_qty = smoother.get('use_smoothed_qty', False)
     qty_smoothing_lookback = smoother.get('smoothing_lookback_h', 24)  # hours

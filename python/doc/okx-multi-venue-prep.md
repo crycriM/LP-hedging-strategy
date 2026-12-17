@@ -34,6 +34,7 @@ The remaining C.1 bullets are **not** part of this task and stay open:
 
 | Date | Step | Result |
 |---|---|---|
-| 2026-12-17 | TDD red: offline mocked tests for fail-closed price behavior | committed (failing as expected) |
-| 2026-12-17 | Implementation: fail-closed `get_token_prices_usd` + consumer skip | committed (tests green) |
+| 2026-12-17 | TDD red: offline mocked tests for fail-closed price behavior | committed `ba17acb`, 10 failed / 4 passed (expected red) |
+| 2026-12-17 | Implementation: fail-closed `get_token_prices_usd` + consumer skip | 14/14 passed (exit 0) |
+| 2026-12-17 | Commit implementation + this doc | see git log below |
 | 2026-12-17 | C.1 remaining bullets | open, next tasks |

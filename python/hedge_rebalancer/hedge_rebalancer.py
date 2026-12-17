@@ -1,5 +1,6 @@
 import pandas as pd
 import logging
+import math
 import sys
 import csv
 from datetime import datetime
@@ -220,40 +221,69 @@ if sys.platform == 'win32':
 
 
 async def get_token_prices_usd(symbols):
-    """Fetch token prices in USD for all symbols in a single Bitget API call."""
+    """Fetch token prices in USD for all symbols in a single Bitget API call.
+
+    Fails closed: the returned dict contains ONLY symbols with a validated,
+    finite, strictly positive quote. A failed, missing, nonfinite or
+    nonpositive quote is logged and simply absent from the result, so
+    consumers skip the affected symbol instead of sizing orders on a bogus
+    fallback price. A genuine $1.00 quote is preserved.
+    """
     params = {'exchange_trade': 'dummy', 'account_trade': 'dummy'}
     end_point = BrokerHandler.build_end_point('bitget', 'dummy')
     bh = BrokerHandler(market_watch='bitget', end_point_trade=end_point, strategy_param=params, logger_name='default')
-    prices = {symbol: 1.0 for symbol in symbols}
+    prices = {}
     try:
         if not symbols:
             logger.warning("No symbols provided for price fetch")
-            return {symbol: 1.0 for symbol in HEDGABLE_TOKENS}
-        
+            return {}
+
         logger.debug(f"Fetching prices for symbols: {symbols}")
-        # Use symbol map to handle potential format differences (e.g., GMXUSDT -> GMX/USDT)
+        # Use symbol map to handle potential format differences (e.g., GMXusdt -> GMX/USDT)
         symbol_map = {symbol: SYMBOL_MAP.get(symbol, symbol) for symbol in symbols}
         async def fetch_ticker(symbol):
             try:
                 ticker = await end_point._exchange_async.fetch_ticker(symbol)
-                return symbol, float(ticker.get('last', 1.0))
             except Exception as e:
                 logger.warning(f"Error fetching price for {symbol} on bitget: {str(e)}")
-                return symbol, 1.0
-        
+                return symbol, None
+            raw_last = ticker.get('last') if isinstance(ticker, dict) else None
+            if raw_last is None:
+                logger.warning(f"Missing 'last' price for {symbol} on bitget; treating quote as failed")
+                return symbol, None
+            try:
+                price = float(raw_last)
+            except (TypeError, ValueError) as e:
+                logger.warning(f"Non-numeric 'last' price for {symbol} on bitget: {raw_last!r}; treating quote as failed")
+                return symbol, None
+            if not math.isfinite(price) or price <= 0:
+                logger.warning(f"Nonfinite or nonpositive price for {symbol} on bitget: {price}; treating quote as failed")
+                return symbol, None
+            return symbol, price
+
         tasks = [fetch_ticker(symbol) for symbol in set(symbol_map.values())]
         results = await asyncio.gather(*tasks, return_exceptions=True)
-        
-        symbol_prices = {symbol: price for symbol, price in results if not isinstance(price, Exception)}
+
+        symbol_prices = {}
+        for item in results:
+            if isinstance(item, Exception) or not isinstance(item, tuple):
+                logger.warning(f"Unexpected price fetch result: {item!r}")
+                continue
+            symbol, price = item
+            if price is not None:
+                symbol_prices[symbol] = price
         for symbol in symbols:
             mapped_symbol = symbol_map[symbol]
-            price = symbol_prices.get(mapped_symbol, 1.0)
+            price = symbol_prices.get(mapped_symbol)
+            if price is None:
+                logger.warning(f"No valid USD price for {symbol} (mapped: {mapped_symbol}); excluding from price set")
+                continue
             prices[symbol] = price
             logger.debug(f"Fetched price for {symbol} (mapped: {mapped_symbol}): ${price:.2f}")
     except Exception as e:
         logger.error(f"Error fetching prices for symbols on bitget: {str(e)}")
-        prices = {symbol: 1.0 for symbol in symbols}
-        logger.warning(f"Set default price of $1.0 for all symbols due to fetch error")
+        prices = {}
+        logger.warning("Fail-closed: returning no prices due to fetch error")
     finally:
         await end_point._exchange_async.close()
         await bh.close_exchange_async()
@@ -342,9 +372,21 @@ def check_hedge_rebalance():
         logger.info(f"  Difference: {difference:.4f} ({percentage_diff:.2f}%)")
         logger.info(f"  Net/Gross Ratio MA: {net_gross_ratio_ma:.2f}")
 
-        # Calculate USD difference using batched prices
-        price_usd = prices.get(symbol, 1.0)
+        # Calculate USD difference using batched prices.
+        # Fail closed: skip the symbol entirely when no valid quote exists so
+        # no order/trigger is generated from a missing or bogus price.
+        if symbol not in prices or prices[symbol] is None \
+                or not math.isfinite(prices[symbol]) or prices[symbol] <= 0:
+            logger.warning(f"  Skipping {symbol}: no valid USD price available "
+                           f"(fetch failed, missing, nonfinite or nonpositive); "
+                           f"no order will be generated")
+            continue
+        price_usd = prices[symbol]
         usd_difference = abs_difference * price_usd
+        if not math.isfinite(usd_difference):
+            logger.warning(f"  Skipping {symbol}: nonfinite USD difference {usd_difference}; "
+                           f"no order will be generated")
+            continue
 
         # Check if token is auto-hedged
         is_auto = auto_hedge_tokens.get(symbol.replace("USDT", ""), False)
